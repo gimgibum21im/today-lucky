@@ -1,0 +1,77 @@
+name: 오늘의 운세와 로또 번호
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  publish-lucky:
+    name: 오늘의 운세 생성 및 이슈 등록
+    runs-on: ubuntu-latest
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: Node.js 설정
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 로또 번호 추첨
+        id: lotto
+        run: node scripts/lotto.js
+
+      - name: Gemini로 오늘의 운세 생성
+        id: fortune
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          GEMINI_PROMPT: ${{ vars.GEMINI_PROMPT }}
+        run: node scripts/generate-fortune.js
+
+      - name: GitHub 이슈 생성
+        uses: actions/github-script@v7
+        env:
+          FORTUNE_JSON: ${{ steps.fortune.outputs.fortune_json }}
+          LOTTO_NUMBERS: ${{ steps.lotto.outputs.numbers }}
+          LOTTO_BONUS: ${{ steps.lotto.outputs.bonus }}
+        with:
+          script: |
+            const fortune = JSON.parse(process.env.FORTUNE_JSON);
+            const date = new Intl.DateTimeFormat('sv-SE', {
+              timeZone: 'Asia/Seoul',
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit',
+            }).format(new Date());
+
+            const title = `🔮 오늘의 운세 | ${date} | ${fortune.title}`.slice(0, 250);
+            const body = [
+              `# 🔮 오늘의 운세 (${date})`,
+              '',
+              fortune.body,
+              '',
+              '---',
+              '',
+              '## 🎱 오늘의 로또 번호',
+              '',
+              `**${process.env.LOTTO_NUMBERS}**`,
+              '',
+              `보너스 번호: **${process.env.LOTTO_BONUS}**`,
+              '',
+              '> 로또 번호는 Node.js의 무작위 추첨 로직으로 생성되었습니다. 당첨을 보장하지 않습니다.',
+              '',
+              '<sub>이 이슈는 GitHub Actions workflow_dispatch 실행으로 자동 생성되었습니다.</sub>',
+            ].join('\n');
+
+            const issue = await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body,
+            });
+
+            core.info(`이슈 생성 완료: ${issue.data.html_url}`);
